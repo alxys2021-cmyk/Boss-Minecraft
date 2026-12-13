@@ -4,54 +4,50 @@ import { world, system, ItemStack } from "@minecraft/server";
 world.afterEvents.playerSpawn.subscribe((eventData) => {
     if (eventData.initialSpawn) {
         eventData.player.sendMessage("§a[Система] Мод «Призыв Босса» загружен!");
-        eventData.player.sendMessage("§eЧтобы скрафтить блок, напиши в чат: §fкрафт босс");
-        eventData.player.sendMessage("§7(Нужно: 1 Алмаз, 1 Золото, 1 Голова Визера)");
+        eventData.player.sendMessage("§eЧтобы скрафтить, положи в инвентарь Алмаз, Золото и Голову Визера, затем поставь ЛЮБОЙ блок!");
     }
 });
 
-// ==================== 2. КРАФТ В ЧАТЕ ====================
-world.beforeEvents.chatSend.subscribe((eventData) => {
-    const player = eventData.sender;
-    const msg = eventData.message.trim().toLowerCase();
+// ==================== 2. КРАФТ ПРИ ПОСТАНОВКЕ БЛОКА ====================
+world.afterEvents.playerPlaceBlock.subscribe((eventData) => {
+    const player = eventData.player;
+    const block = eventData.block;
 
-    if (msg === "крафт босс") {
-        eventData.cancel = true;
-        const inv = player.getComponent("inventory").container;
+    // Если игрок ставит саму магму — пропускаем (это будет спавн босса)
+    if (block.typeId === "minecraft:magma") return;
+
+    // Если игрок поставил любой другой блок, проверяем инвентарь
+    const inv = player.getComponent("inventory").container;
+    
+    let hasDiamond = false;
+    let hasGold = false;
+    let hasHead = false;
+    
+    for (let i = 0; i < inv.size; i++) {
+        const item = inv.getItem(i);
+        if (!item) continue;
+        if (item.typeId === "minecraft:diamond") hasDiamond = true;
+        if (item.typeId === "minecraft:gold_ingot") hasGold = true;
+        if (item.typeId === "minecraft:wither_skeleton_skull") hasHead = true;
+    }
+
+    if (hasDiamond && hasGold && hasHead) {
+        // Забираем предметы
+        removeItemById(inv, "minecraft:diamond", 1);
+        removeItemById(inv, "minecraft:gold_ingot", 1);
+        removeItemById(inv, "minecraft:wither_skeleton_skull", 1);
+
+        // Создаем кастомную магму
+        const magma = new ItemStack("minecraft:magma", 1);
+        magma.nameTag = "§cПризыв Босса";
+        magma.setLore(["§7Поставь на землю, чтобы призвать Визера!", "§0crafted_boss_item"]); 
         
-        let hasDiamond = false;
-        let hasGold = false;
-        let hasHead = false;
-        
-        // Ищем предметы в инвентаре
-        for (let i = 0; i < inv.size; i++) {
-            const item = inv.getItem(i);
-            if (!item) continue;
-            if (item.typeId === "minecraft:diamond") hasDiamond = true;
-            if (item.typeId === "minecraft:gold_ingot") hasGold = true;
-            if (item.typeId === "minecraft:wither_skeleton_skull") hasHead = true;
-        }
-
-        if (hasDiamond && hasGold && hasHead) {
-            // Забираем предметы
-            removeItemById(inv, "minecraft:diamond", 1);
-            removeItemById(inv, "minecraft:gold_ingot", 1);
-            removeItemById(inv, "minecraft:wither_skeleton_skull", 1);
-
-            // Создаем кастомную магму (только крафченную)
-            const magma = new ItemStack("minecraft:magma", 1);
-            magma.nameTag = "§cПризыв Босса";
-            // Секретное свойство: добавляем в лор текст-ключ
-            magma.setLore(["§7Поставь на землю, чтобы призвать Визера!", "§0crafted_boss_item"]); 
-            
-            try {
-                inv.addItem(magma);
-                player.sendMessage("§a[Крафт] Успешно! Ты скрафтил «Призыв Босса».");
-            } catch {
-                player.dimension.spawnItem(magma, player.location);
-                player.sendMessage("§cИнвентарь полон, блок выпал на землю.");
-            }
-        } else {
-            player.sendMessage("§c[Крафт] Нужно: 1 Алмаз, 1 Золотой слиток, 1 Голова Визера.");
+        try {
+            inv.addItem(magma);
+            player.sendMessage("§a[Крафт] Успешно! Ты скрафтил «Призыв Босса».");
+        } catch {
+            player.dimension.spawnItem(magma, player.location);
+            player.sendMessage("§cИнвентарь полон, блок выпал на землю.");
         }
     }
 });
@@ -72,38 +68,31 @@ function removeItemById(inventory, typeId, amount) {
     }
 }
 
-// ==================== 3. СПАВН БОССА (ТОЛЬКО ИЗ КРАФЧЕННОЙ МАГМЫ) ====================
+// ==================== 3. СПАВН БОССА ====================
 world.afterEvents.playerPlaceBlock.subscribe((eventData) => {
     const player = eventData.player;
     const block = eventData.block;
     const item = player.getComponent("inventory").container.getItem(player.selectedSlotIndex);
 
-    // Если поставлена магма
     if (block.typeId === "minecraft:magma" && item) {
-        // Проверяем, есть ли у неё секретное свойство (текст в лоре)
         const lore = item.getLore();
         const isCrafted = lore && lore.includes("§0crafted_boss_item");
 
         if (isCrafted) {
-            // Убираем блок
             block.setType("minecraft:air");
-            
-            // Спавним Визера
             try {
                 player.dimension.spawnEntity("minecraft:wither", block.location);
                 world.sendMessage(`§c[Босс] §e${player.name} призвал Визера! Готовьтесь к битве!`);
             } catch (e) {
-                player.sendMessage("§cНе удалось заспавнить Визера. Возможно, здесь нет места.");
+                player.sendMessage("§cНе удалось заспавнить Визера.");
             }
         } else {
-            // Если это обычная магма (не крафченная)
-            player.sendMessage("§c[Ошибка] Эта магма не обладает силой призыва! Её нужно скрафтить (напиши «крафт босс»).");
-            // Блок НЕ удаляем, пусть стоит.
+            player.sendMessage("§c[Ошибка] Эта магма не обладает силой призыва! Её нужно скрафтить.");
         }
     }
 });
 
-// ==================== 4. НАГРАДА ЗА УБИЙСТВО ====================
+// ==================== 4. НАГРАДА ====================
 world.afterEvents.entityDie.subscribe((eventData) => {
     const entity = eventData.deadEntity;
     
@@ -139,9 +128,8 @@ world.afterEvents.entityDie.subscribe((eventData) => {
                 }
             });
 
-            world.sendMessage(`§6[Босс] §eВизер убит! На месте его смерти появился Легендарный Сундук с лутом!`);
+            world.sendMessage(`§6[Босс] §eВизер убит! Появился Легендарный Сундук с лутом!`);
         } else {
-            // Если блок нельзя поставить (например, в воздухе)
             const lootItems = [
                 new ItemStack("minecraft:netherite_block", 2),
                 new ItemStack("minecraft:nether_star", 2),
